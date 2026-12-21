@@ -24,7 +24,7 @@
         }
         .summary-box {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
             gap: 10px;
             background-color: #e9ecef;
             padding: 15px;
@@ -40,6 +40,17 @@
         .summary-card.gw { border-left-color: #0d6efd; }
         .summary-card.sw { border-left-color: #dc3545; }
         .summary-card.oral { border-left-color: #fd7e14; }
+        .summary-card.carry { border-left-color: #198754; }
+        .summary-card.carry .summary-value { color: #198754; }
+        .year-bar {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 15px;
+        }
+        .year-bar button { padding: 6px 12px; }
+        .year-bar select { font-weight: bold; }
         .summary-label {
             display: block;
             font-size: 0.8em;
@@ -152,13 +163,26 @@
 
 <div class="container">
     <h2>육아기 단축근무자 휴가 관리표</h2>
+
+    <!-- 연도 선택 -->
+    <div class="year-bar">
+        <button type="button" id="prevYearBtn" title="이전 연도">◀</button>
+        <select id="yearSelect"></select>
+        <button type="button" id="nextYearBtn" title="다음 연도">▶</button>
+    </div>
     
     <!-- 요약 정보 -->
     <div class="summary-box">
         <div class="summary-card">
             <span class="summary-label">총 부여 연차</span>
             <span class="summary-value" id="totalDays">20일</span>
+            <span class="summary-sub">기본 <span id="baseDays">20</span>일 + 이월 <span id="carryDaysInTotal">0</span>일</span>
             <span class="summary-sub">그룹웨어 <span id="gwTotalHours">160</span>시간 / 단축근무 <span id="swTotalHours">120</span>시간</span>
+        </div>
+        <div class="summary-card carry">
+            <span class="summary-label">전년도 이월 연차</span>
+            <span class="summary-value" id="carryDays">0일</span>
+            <span class="summary-sub"><span id="carryFromYear">-</span>년 미사용분<br>그룹웨어 <span id="carryGwHours">0</span>시간 / 단축근무 <span id="carrySwHours">0</span>시간<br>구두보고 이월 <span id="carryOralHours">0</span>시간</span>
         </div>
         <div class="summary-card gw">
             <span class="summary-label">잔여연차 (그룹웨어)</span>
@@ -248,8 +272,6 @@
     const TOTAL_DAYS = 20;
     const GW_HOURS_PER_DAY = 8;
     const SW_HOURS_PER_DAY = 6;
-    const GW_TOTAL_HOURS = TOTAL_DAYS * GW_HOURS_PER_DAY; // 160
-    const SW_TOTAL_HOURS = TOTAL_DAYS * SW_HOURS_PER_DAY; // 120
     // 구두보고는 연초에 통째로 부여받는 게 아니라, 전자결재(Y) 휴가를 쓸 때마다 적립된다.
     //  - 연차 1건(Y): 그룹웨어 8h 중 실제로는 6h만 쓰므로 남는 2시간이 적립된다.
     //  - 반차: 2건(Y)을 써야 2시간이 적립된다. 1건만 쓴 상태에서는 적립되지 않는다.
@@ -264,6 +286,8 @@
     let leaveData = [];
     let editingId = null; // 수정 중인 휴가 ID 보관
     let sortOrder = 'desc'; // 'asc' | 'desc'
+    // 조회 연도. 기본값은 오늘 기준 연도라서, 해가 바뀌면 자동으로 새 연도가 열린다.
+    let selectedYear = new Date().getFullYear();
 
     // DOM 요소 선택
     const leaveForm = document.getElementById('leaveForm');
@@ -291,6 +315,21 @@
     const oralEarnedDetailEl = document.getElementById('oralEarnedDetail');
     const oralUsedHoursEl = document.getElementById('oralUsedHours');
     const oralUsedCountEl = document.getElementById('oralUsedCount');
+    const yearSelect = document.getElementById('yearSelect');
+    const baseDaysEl = document.getElementById('baseDays');
+    const carryDaysInTotalEl = document.getElementById('carryDaysInTotal');
+    const carryDaysEl = document.getElementById('carryDays');
+    const carryFromYearEl = document.getElementById('carryFromYear');
+    const carryGwHoursEl = document.getElementById('carryGwHours');
+    const carrySwHoursEl = document.getElementById('carrySwHours');
+    const carryOralHoursEl = document.getElementById('carryOralHours');
+
+    yearSelect.addEventListener('change', () => {
+        selectedYear = Number(yearSelect.value);
+        updateUI();
+    });
+    document.getElementById('prevYearBtn').addEventListener('click', () => { selectedYear--; updateUI(); });
+    document.getElementById('nextYearBtn').addEventListener('click', () => { selectedYear++; updateUI(); });
 
     // 초기 데이터 불러오기
     document.addEventListener('DOMContentLoaded', fetchLeaves);
@@ -331,6 +370,7 @@
     leaveForm.addEventListener('submit', async function(e) {
         e.preventDefault();
 
+        const savedYear = Number(String(leaveDate.value).slice(0, 4));
         const leavePayload = {
             date: leaveDate.value,
             type: leaveType.value,
@@ -348,6 +388,7 @@
                     body: JSON.stringify(leavePayload)
                 });
                 if (response.ok) {
+                    if (savedYear) selectedYear = savedYear; // 저장한 휴가의 연도로 이동
                     cancelEdit(); // 폼 초기화 및 수정 모드 종료
                     await fetchLeaves(); // 최신 데이터 다시 불러오기
                 }
@@ -359,6 +400,7 @@
                     body: JSON.stringify(leavePayload)
                 });
                 if (response.ok) {
+                    if (savedYear) selectedYear = savedYear; // 저장한 휴가의 연도로 이동
                     leaveForm.reset();
                     leaveHours.readOnly = true;
                     await fetchLeaves();
@@ -434,9 +476,19 @@
         updateUI();
     }
 
-    // 날짜 기준 정렬된 사본 반환
+    // 휴가 날짜('YYYY-MM-DD')의 연도
+    function getYear(item) {
+        return Number(String(item.date || '').slice(0, 4)) || null;
+    }
+
+    // 특정 연도의 휴가만
+    function getYearItems(year) {
+        return leaveData.filter(item => getYear(item) === year);
+    }
+
+    // 날짜 기준 정렬된 사본 반환 (선택한 연도만)
     function getSortedData() {
-        return [...leaveData].sort((a, b) => {
+        return getYearItems(selectedYear).sort((a, b) => {
             if (a.date < b.date) return sortOrder === 'asc' ? -1 : 1;
             if (a.date > b.date) return sortOrder === 'asc' ? 1 : -1;
             return 0;
@@ -511,28 +563,84 @@
         el.classList.toggle('over', remainHours < 0);
     }
 
-    // UI 업데이트 (테이블 및 잔여시간 계산)
-    function updateUI() {
-        const sorted = getSortedData();
-
-        // 테이블 초기화
-        leaveTableBody.innerHTML = '';
+    // 한 해의 사용/잔여 계산. carry는 전년도에서 넘어온 이월분.
+    //  - 이월 연차 일수만큼 그룹웨어(8h/일)·단축근무(6h/일) 부여 시간이 늘어난다.
+    //  - 이월된 구두보고 시간은 그 해 구두보고 적립분에 더해진다.
+    function computeSummary(items, carry) {
         let usedGw = 0;         // 그룹웨어 기준 사용 시간 (전자결재 Y만)
         let usedSw = 0;         // 단축근무 기준 사용 시간 (Y + N 전체)
         let oralUsedHours = 0;  // 구두보고(N)로 실제 쓴 시간
         let oralUsedCount = 0;
+        items.forEach(item => {
+            const swHours = getSwHours(item);
+            usedGw += getGwHours(item);
+            usedSw += swHours;
+            if (!isEApproved(item)) {
+                oralUsedHours += swHours;
+                oralUsedCount++;
+            }
+        });
+        const totalDays = TOTAL_DAYS + carry.days;
+        const gwTotalHours = totalDays * GW_HOURS_PER_DAY;
+        const swTotalHours = totalDays * SW_HOURS_PER_DAY;
+        const oralEarned = getOralEarned(items);
+        const oralRemainHours = oralEarned.hours + carry.oralHours - oralUsedHours;
+        const gwRemainHours = gwTotalHours - usedGw;
+        // 단축근무 잔여 = 연차분(부여 시간에서 Y건 차감) + 구두보고분(적립+이월에서 N건 차감)
+        const swLeaveRemainHours = swTotalHours - (usedSw - oralUsedHours);
+        return {
+            usedGw, usedSw, oralUsedHours, oralUsedCount, oralEarned,
+            totalDays, gwTotalHours, swTotalHours,
+            gwRemainHours, swLeaveRemainHours, oralRemainHours,
+            swRemainHours: swLeaveRemainHours + oralRemainHours
+        };
+    }
+
+    // year로 넘어오는 이월분 계산.
+    // PM 결정으로 2026년 미사용분만 2027년으로 한 번 이월한다.
+    // 2026년에 남은 연차(그룹웨어 기준 잔여 일수)와 남은 구두보고 시간을 넘기고,
+    // 2027년에 다 못 쓴 이월분은 2028년으로 다시 넘어가지 않는다.
+    // 초과 사용(마이너스)은 이월하지 않는다.
+    const CARRY_FROM_YEARS = [2026];
+    const NO_CARRY = { days: 0, oralHours: 0 };
+    function getCarryInto(year) {
+        const fromYear = year - 1;
+        if (!CARRY_FROM_YEARS.includes(fromYear)) return NO_CARRY;
+        const s = computeSummary(getYearItems(fromYear), NO_CARRY);
+        return {
+            days: Math.max(0, s.gwRemainHours / GW_HOURS_PER_DAY),
+            oralHours: Math.max(0, s.oralRemainHours)
+        };
+    }
+
+    // 연도 선택 목록: 데이터가 있는 연도 + 올해 + 선택 중인 연도
+    function renderYearOptions() {
+        const years = new Set(leaveData.map(getYear).filter(Boolean));
+        years.add(new Date().getFullYear());
+        years.add(selectedYear);
+        const sortedYears = [...years].sort((a, b) => b - a);
+        yearSelect.innerHTML = sortedYears
+            .map(y => `<option value="${y}"${y === selectedYear ? ' selected' : ''}>${y}년</option>`)
+            .join('');
+    }
+
+    // UI 업데이트 (테이블 및 잔여시간 계산)
+    function updateUI() {
+        renderYearOptions();
+        const sorted = getSortedData();
+        const carry = getCarryInto(selectedYear);
+        const s = computeSummary(sorted, carry);
+
+        // 테이블 초기화
+        leaveTableBody.innerHTML = '';
+        if (!sorted.length) {
+            leaveTableBody.innerHTML = `<tr><td colspan="7" style="color: #868e96;">${selectedYear}년 휴가 사용 내역이 없습니다.</td></tr>`;
+        }
 
         // 데이터 렌더링
         sorted.forEach((item, index) => {
             const gwHours = getGwHours(item);
             const swHours = getSwHours(item);
-            usedGw += gwHours;
-            usedSw += swHours;
-
-            if (!isEApproved(item)) {
-                oralUsedHours += swHours;
-                oralUsedCount++;
-            }
 
             const gwCellSub = gwHours > 0
                 ? `결재 ${fmtNum(gwHours)}시간`
@@ -555,32 +663,37 @@
         });
 
         // 요약 정보 업데이트
-        totalDaysEl.textContent = `${TOTAL_DAYS}일`;
-        gwTotalHoursEl.textContent = GW_TOTAL_HOURS;
-        swTotalHoursEl.textContent = SW_TOTAL_HOURS;
+        totalDaysEl.textContent = `${fmtNum(s.totalDays)}일`;
+        baseDaysEl.textContent = TOTAL_DAYS;
+        carryDaysInTotalEl.textContent = fmtNum(carry.days);
+        gwTotalHoursEl.textContent = fmtNum(s.gwTotalHours);
+        swTotalHoursEl.textContent = fmtNum(s.swTotalHours);
 
-        usedGwEl.textContent = fmtNum(usedGw);
-        usedGwDaysEl.textContent = fmtNum(usedGw / GW_HOURS_PER_DAY);
-        setRemainText(remainGwEl, GW_TOTAL_HOURS - usedGw, GW_HOURS_PER_DAY);
+        // 이월 연차
+        carryDaysEl.textContent = `${fmtNum(carry.days)}일`;
+        carryFromYearEl.textContent = selectedYear - 1;
+        carryGwHoursEl.textContent = fmtNum(carry.days * GW_HOURS_PER_DAY);
+        carrySwHoursEl.textContent = fmtNum(carry.days * SW_HOURS_PER_DAY);
+        carryOralHoursEl.textContent = fmtNum(carry.oralHours);
 
-        // 단축근무 잔여 = 연차분(120h에서 Y건 차감) + 구두보고분(적립분에서 N건 차감)
-        const oralEarned = getOralEarned(sorted);
-        const oralRemainHours = oralEarned.hours - oralUsedHours;
-        const swLeaveRemainHours = SW_TOTAL_HOURS - (usedSw - oralUsedHours);
+        usedGwEl.textContent = fmtNum(s.usedGw);
+        usedGwDaysEl.textContent = fmtNum(s.usedGw / GW_HOURS_PER_DAY);
+        setRemainText(remainGwEl, s.gwRemainHours, GW_HOURS_PER_DAY);
 
-        usedSwEl.textContent = fmtNum(usedSw);
-        usedSwDaysEl.textContent = fmtNum(usedSw / SW_HOURS_PER_DAY);
-        remainSwLeaveEl.textContent = fmtNum(swLeaveRemainHours);
-        remainSwOralEl.textContent = fmtNum(oralRemainHours);
-        setRemainText(remainSwEl, swLeaveRemainHours + oralRemainHours, SW_HOURS_PER_DAY);
+        usedSwEl.textContent = fmtNum(s.usedSw);
+        usedSwDaysEl.textContent = fmtNum(s.usedSw / SW_HOURS_PER_DAY);
+        remainSwLeaveEl.textContent = fmtNum(s.swLeaveRemainHours);
+        remainSwOralEl.textContent = fmtNum(s.oralRemainHours);
+        setRemainText(remainSwEl, s.swRemainHours, SW_HOURS_PER_DAY);
 
-        oralRemainEl.textContent = fmtOral(oralRemainHours);
-        oralRemainEl.classList.toggle('over', oralRemainHours < 0);
-        oralEarnedHoursEl.textContent = fmtNum(oralEarned.hours);
-        oralEarnedDetailEl.textContent = `연차 ${oralEarned.annualCount}건 · 반차 ${oralEarned.halfPairs}쌍`
-            + (oralEarned.halfCount % ORAL_HALVES_PER_PAIR ? ' (반차 1건 대기)' : '');
-        oralUsedHoursEl.textContent = fmtNum(oralUsedHours);
-        oralUsedCountEl.textContent = oralUsedCount;
+        oralRemainEl.textContent = fmtOral(s.oralRemainHours);
+        oralRemainEl.classList.toggle('over', s.oralRemainHours < 0);
+        oralEarnedHoursEl.textContent = fmtNum(s.oralEarned.hours + carry.oralHours);
+        oralEarnedDetailEl.textContent = `연차 ${s.oralEarned.annualCount}건 · 반차 ${s.oralEarned.halfPairs}쌍`
+            + (s.oralEarned.halfCount % ORAL_HALVES_PER_PAIR ? ' (반차 1건 대기)' : '')
+            + (carry.oralHours > 0 ? ` · 이월 ${fmtNum(carry.oralHours)}시간` : '');
+        oralUsedHoursEl.textContent = fmtNum(s.oralUsedHours);
+        oralUsedCountEl.textContent = s.oralUsedCount;
     }
 
     // 엑셀 다운로드 기능
@@ -592,48 +705,46 @@
 
         // 2. 화면과 같은 정렬 순서로 순회하며 엑셀 행 데이터에 추가
         const sorted = getSortedData();
-        let usedGw = 0;
-        let usedSw = 0;
-        let oralUsedHours = 0;
+        const carry = getCarryInto(selectedYear);
+        const s = computeSummary(sorted, carry);
         sorted.forEach((item, index) => {
             const gwHours = getGwHours(item);
             const swHours = getSwHours(item);
-            usedGw += gwHours;
-            usedSw += swHours;
-            if (!isEApproved(item)) {
-                oralUsedHours += swHours;
-            }
             excelData.push([index + 1, fmtDateWithDay(item.date), item.type, swHours, gwHours, item.approval, item.remarks || '']);
         });
 
         // 3. 합계 및 잔여 요약 행 추가
         excelData.push([]);
-        excelData.push(['', '사용 합계', '', usedSw, usedGw, '', '']);
         excelData.push([
-            '', '잔여(그룹웨어)', `${fmtNum((GW_TOTAL_HOURS - usedGw) / GW_HOURS_PER_DAY)}일`,
-            '', GW_TOTAL_HOURS - usedGw, '전자결재 Y만 / 연차 8h·반차 4h', ''
-        ]);
-        const oralEarned = getOralEarned(sorted);
-        const oralRemainHours = oralEarned.hours - oralUsedHours;
-        const swLeaveRemainHours = SW_TOTAL_HOURS - (usedSw - oralUsedHours);
-        const swRemainHours = swLeaveRemainHours + oralRemainHours;
-        excelData.push([
-            '', '잔여(단축근무)', `${fmtNum(swRemainHours / SW_HOURS_PER_DAY)}일`,
-            swRemainHours, '', `연차 ${fmtNum(swLeaveRemainHours)}시간 + 구두보고 ${fmtNum(oralRemainHours)}시간`, ''
+            '', '총 부여 연차', `${fmtNum(s.totalDays)}일`,
+            s.swTotalHours, s.gwTotalHours, `기본 ${TOTAL_DAYS}일 + 이월 ${fmtNum(carry.days)}일`, ''
         ]);
         excelData.push([
-            '', '쓸 수 있는 구두보고', fmtOral(oralRemainHours),
-            oralRemainHours, '',
-            `적립 ${fmtNum(oralEarned.hours)}시간 (연차 ${oralEarned.annualCount}건 · 반차 ${oralEarned.halfPairs}쌍) - 사용 ${fmtNum(oralUsedHours)}시간 (1개 = ${ORAL_UNIT_HOURS}시간)`, ''
+            '', `이월 연차(${selectedYear - 1}년분)`, `${fmtNum(carry.days)}일`,
+            carry.days * SW_HOURS_PER_DAY, carry.days * GW_HOURS_PER_DAY, `구두보고 이월 ${fmtNum(carry.oralHours)}시간`, ''
+        ]);
+        excelData.push(['', '사용 합계', '', s.usedSw, s.usedGw, '', '']);
+        excelData.push([
+            '', '잔여(그룹웨어)', `${fmtNum(s.gwRemainHours / GW_HOURS_PER_DAY)}일`,
+            '', s.gwRemainHours, '전자결재 Y만 / 연차 8h·반차 4h', ''
+        ]);
+        excelData.push([
+            '', '잔여(단축근무)', `${fmtNum(s.swRemainHours / SW_HOURS_PER_DAY)}일`,
+            s.swRemainHours, '', `연차 ${fmtNum(s.swLeaveRemainHours)}시간 + 구두보고 ${fmtNum(s.oralRemainHours)}시간`, ''
+        ]);
+        excelData.push([
+            '', '쓸 수 있는 구두보고', fmtOral(s.oralRemainHours),
+            s.oralRemainHours, '',
+            `적립 ${fmtNum(s.oralEarned.hours)}시간 (연차 ${s.oralEarned.annualCount}건 · 반차 ${s.oralEarned.halfPairs}쌍) + 이월 ${fmtNum(carry.oralHours)}시간 - 사용 ${fmtNum(s.oralUsedHours)}시간 (1개 = ${ORAL_UNIT_HOURS}시간)`, ''
         ]);
 
         // 4. 가상의 엑셀 워크시트와 워크북 생성
         const worksheet = XLSX.utils.aoa_to_sheet(excelData);
         const workbook = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(workbook, worksheet, "휴가내역");
+        XLSX.utils.book_append_sheet(workbook, worksheet, `${selectedYear}년 휴가내역`);
 
         // 5. 엑셀 파일 다운로드 실행
-        XLSX.writeFile(workbook, "휴가사용내역.xlsx");
+        XLSX.writeFile(workbook, `휴가사용내역_${selectedYear}.xlsx`);
     }
 </script>
 
