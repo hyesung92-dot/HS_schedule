@@ -42,6 +42,8 @@
         .summary-card.oral { border-left-color: #fd7e14; }
         .summary-card.carry { border-left-color: #198754; }
         .summary-card.carry .summary-value { color: #198754; }
+        .summary-memo { font-size: 0.75em; color: #868e96; margin-top: 4px; }
+        .summary-memo:empty { display: none; }
         .year-bar {
             display: flex;
             justify-content: center;
@@ -182,7 +184,8 @@
         <div class="summary-card carry">
             <span class="summary-label">전년도 이월 연차</span>
             <span class="summary-value" id="carryDays">0일</span>
-            <span class="summary-sub"><span id="carryFromYear">-</span>년 미사용분<br>그룹웨어 <span id="carryGwHours">0</span>시간 / 단축근무 <span id="carrySwHours">0</span>시간<br>구두보고 이월 <span id="carryOralHours">0</span>시간</span>
+            <span class="summary-sub"><span id="carryFromYear">-</span>년 미사용분<br>그룹웨어 <span id="carryGwHours">0</span>시간 / 단축근무 <span id="carrySwHours">0</span>시간</span>
+            <span class="summary-memo" id="carryOralMemo"></span>
         </div>
         <div class="summary-card gw">
             <span class="summary-label">잔여연차 (그룹웨어)</span>
@@ -322,7 +325,7 @@
     const carryFromYearEl = document.getElementById('carryFromYear');
     const carryGwHoursEl = document.getElementById('carryGwHours');
     const carrySwHoursEl = document.getElementById('carrySwHours');
-    const carryOralHoursEl = document.getElementById('carryOralHours');
+    const carryOralMemoEl = document.getElementById('carryOralMemo');
 
     yearSelect.addEventListener('change', () => {
         selectedYear = Number(yearSelect.value);
@@ -565,7 +568,7 @@
 
     // 한 해의 사용/잔여 계산. carry는 전년도에서 넘어온 이월분.
     //  - 이월 연차 일수만큼 그룹웨어(8h/일)·단축근무(6h/일) 부여 시간이 늘어난다.
-    //  - 이월된 구두보고 시간은 그 해 구두보고 적립분에 더해진다.
+    //  - 구두보고는 이월하지 않는다. 그 해 적립분에서 그 해 사용분만 뺀다.
     function computeSummary(items, carry) {
         let usedGw = 0;         // 그룹웨어 기준 사용 시간 (전자결재 Y만)
         let usedSw = 0;         // 단축근무 기준 사용 시간 (Y + N 전체)
@@ -584,9 +587,9 @@
         const gwTotalHours = totalDays * GW_HOURS_PER_DAY;
         const swTotalHours = totalDays * SW_HOURS_PER_DAY;
         const oralEarned = getOralEarned(items);
-        const oralRemainHours = oralEarned.hours + carry.oralHours - oralUsedHours;
+        const oralRemainHours = oralEarned.hours - oralUsedHours;
         const gwRemainHours = gwTotalHours - usedGw;
-        // 단축근무 잔여 = 연차분(부여 시간에서 Y건 차감) + 구두보고분(적립+이월에서 N건 차감)
+        // 단축근무 잔여 = 연차분(부여 시간에서 Y건 차감) + 구두보고분(그 해 적립에서 N건 차감)
         const swLeaveRemainHours = swTotalHours - (usedSw - oralUsedHours);
         return {
             usedGw, usedSw, oralUsedHours, oralUsedCount, oralEarned,
@@ -598,18 +601,19 @@
 
     // year로 넘어오는 이월분 계산.
     // PM 결정으로 2026년 미사용분만 2027년으로 한 번 이월한다.
-    // 2026년에 남은 연차(그룹웨어 기준 잔여 일수)와 남은 구두보고 시간을 넘기고,
+    // 2026년에 남은 연차(그룹웨어 기준 잔여 일수)만 넘기고,
     // 2027년에 다 못 쓴 이월분은 2028년으로 다시 넘어가지 않는다.
     // 초과 사용(마이너스)은 이월하지 않는다.
+    // 남은 구두보고 시간은 이월하지 않고 참고용 메모(oralMemoHours)로만 표시한다.
     const CARRY_FROM_YEARS = [2026];
-    const NO_CARRY = { days: 0, oralHours: 0 };
+    const NO_CARRY = { days: 0, oralMemoHours: 0 };
     function getCarryInto(year) {
         const fromYear = year - 1;
         if (!CARRY_FROM_YEARS.includes(fromYear)) return NO_CARRY;
         const s = computeSummary(getYearItems(fromYear), NO_CARRY);
         return {
             days: Math.max(0, s.gwRemainHours / GW_HOURS_PER_DAY),
-            oralHours: Math.max(0, s.oralRemainHours)
+            oralMemoHours: Math.max(0, s.oralRemainHours)
         };
     }
 
@@ -674,7 +678,9 @@
         carryFromYearEl.textContent = selectedYear - 1;
         carryGwHoursEl.textContent = fmtNum(carry.days * GW_HOURS_PER_DAY);
         carrySwHoursEl.textContent = fmtNum(carry.days * SW_HOURS_PER_DAY);
-        carryOralHoursEl.textContent = fmtNum(carry.oralHours);
+        carryOralMemoEl.textContent = carry.oralMemoHours > 0
+            ? `메모: ${selectedYear - 1}년 남은 구두보고 ${fmtNum(carry.oralMemoHours)}시간 (이월 안 함)`
+            : '';
 
         usedGwEl.textContent = fmtNum(s.usedGw);
         usedGwDaysEl.textContent = fmtNum(s.usedGw / GW_HOURS_PER_DAY);
@@ -688,10 +694,9 @@
 
         oralRemainEl.textContent = fmtOral(s.oralRemainHours);
         oralRemainEl.classList.toggle('over', s.oralRemainHours < 0);
-        oralEarnedHoursEl.textContent = fmtNum(s.oralEarned.hours + carry.oralHours);
+        oralEarnedHoursEl.textContent = fmtNum(s.oralEarned.hours);
         oralEarnedDetailEl.textContent = `연차 ${s.oralEarned.annualCount}건 · 반차 ${s.oralEarned.halfPairs}쌍`
-            + (s.oralEarned.halfCount % ORAL_HALVES_PER_PAIR ? ' (반차 1건 대기)' : '')
-            + (carry.oralHours > 0 ? ` · 이월 ${fmtNum(carry.oralHours)}시간` : '');
+            + (s.oralEarned.halfCount % ORAL_HALVES_PER_PAIR ? ' (반차 1건 대기)' : '');
         oralUsedHoursEl.textContent = fmtNum(s.oralUsedHours);
         oralUsedCountEl.textContent = s.oralUsedCount;
     }
@@ -721,7 +726,7 @@
         ]);
         excelData.push([
             '', `이월 연차(${selectedYear - 1}년분)`, `${fmtNum(carry.days)}일`,
-            carry.days * SW_HOURS_PER_DAY, carry.days * GW_HOURS_PER_DAY, `구두보고 이월 ${fmtNum(carry.oralHours)}시간`, ''
+            carry.days * SW_HOURS_PER_DAY, carry.days * GW_HOURS_PER_DAY, carry.oralMemoHours > 0 ? `메모: ${selectedYear - 1}년 남은 구두보고 ${fmtNum(carry.oralMemoHours)}시간 (이월 안 함)` : '', ''
         ]);
         excelData.push(['', '사용 합계', '', s.usedSw, s.usedGw, '', '']);
         excelData.push([
@@ -735,7 +740,7 @@
         excelData.push([
             '', '쓸 수 있는 구두보고', fmtOral(s.oralRemainHours),
             s.oralRemainHours, '',
-            `적립 ${fmtNum(s.oralEarned.hours)}시간 (연차 ${s.oralEarned.annualCount}건 · 반차 ${s.oralEarned.halfPairs}쌍) + 이월 ${fmtNum(carry.oralHours)}시간 - 사용 ${fmtNum(s.oralUsedHours)}시간 (1개 = ${ORAL_UNIT_HOURS}시간)`, ''
+            `적립 ${fmtNum(s.oralEarned.hours)}시간 (연차 ${s.oralEarned.annualCount}건 · 반차 ${s.oralEarned.halfPairs}쌍) - 사용 ${fmtNum(s.oralUsedHours)}시간 (1개 = ${ORAL_UNIT_HOURS}시간)`, ''
         ]);
 
         // 4. 가상의 엑셀 워크시트와 워크북 생성
