@@ -184,7 +184,7 @@
         <div class="summary-card carry">
             <span class="summary-label">잔여 이월 연차</span>
             <span class="summary-value" id="carryRemain">0일</span>
-            <span class="summary-sub"><span id="carryFromYear">-</span>년 미사용분 <span id="carryDays">0</span>일 · 사용 <span id="carryUsedDays">0</span>일 (<span id="carryUsedCount">0</span>건)<br>휴가구분 '이월'로만 차감 · 그룹웨어 <span id="carryGwHours">0</span>시간 / 단축근무 <span id="carrySwHours">0</span>시간 남음</span>
+            <span class="summary-sub"><span id="carryFromYear">-</span>년 이월 <span id="carryDays">0</span>일 (<span id="carryBreakdown">연차 0일 + 구두보고 0일</span>)<br>사용 <span id="carryUsedCount">0</span>일 · 휴가구분 '이월' 1건 = 1일 차감</span>
             <span class="summary-memo" id="carryOralMemo"></span>
         </div>
         <div class="summary-card gw">
@@ -286,10 +286,11 @@
     const ORAL_HOURS_PER_HALF_PAIR = 2;                                // 반차 1쌍 = 2시간
     const ORAL_UNIT_HOURS = SW_HOURS_PER_DAY;                          // 1개 = 6시간
     const HALF_TYPES = ['오전 반차', '오후 반차'];
-    // '이월': 전년도 이월 연차를 하루 쓰는 항목. 연차처럼 1일(그룹웨어 8h / 단축근무 6h)·전자결재 Y로 처리하되,
-    // 올해 연차가 아니라 이월 연차에서만 차감한다.
+    // '이월': 전년도 이월 연차를 하루(연차 단위로만) 쓰는 항목.
+    // 시간(8h/6h) 환산 없이 1건 = 1일로 이월 연차에서만 차감하고,
+    // 올해 연차·그룹웨어·단축근무·구두보고 계산에는 넣지 않는다.
     const CARRY_TYPE = '이월';
-    const FULL_DAY_TYPES = ['연차', CARRY_TYPE];
+    const FULL_DAY_TYPES = ['연차'];
 
     let leaveData = [];
     let editingId = null; // 수정 중인 휴가 ID 보관
@@ -325,12 +326,10 @@
     const oralUsedCountEl = document.getElementById('oralUsedCount');
     const yearSelect = document.getElementById('yearSelect');
     const carryRemainEl = document.getElementById('carryRemain');
-    const carryUsedDaysEl = document.getElementById('carryUsedDays');
+    const carryBreakdownEl = document.getElementById('carryBreakdown');
     const carryUsedCountEl = document.getElementById('carryUsedCount');
     const carryDaysEl = document.getElementById('carryDays');
     const carryFromYearEl = document.getElementById('carryFromYear');
-    const carryGwHoursEl = document.getElementById('carryGwHours');
-    const carrySwHoursEl = document.getElementById('carrySwHours');
     const carryOralMemoEl = document.getElementById('carryOralMemo');
 
     yearSelect.addEventListener('change', () => {
@@ -352,7 +351,7 @@
     // 휴가 구분 변경 시 자동 매핑 로직
     leaveType.addEventListener('change', function() {
         const type = this.value;
-        if (FULL_DAY_TYPES.includes(type)) {
+        if (type === '연차' || type === CARRY_TYPE) {
             leaveHours.value = 6;
             leaveHours.readOnly = true;
             approvalType.value = '대상 (Y)';
@@ -511,12 +510,12 @@
         if (/\(\s*Y/.test(approval)) return true;
         if (/\(\s*N/.test(approval)) return false;
         // 결재여부가 비어있는 예전 데이터는 휴가구분으로 판단
-        return FULL_DAY_TYPES.includes(item.type) || HALF_TYPES.includes(item.type);
+        return FULL_DAY_TYPES.includes(item.type) || HALF_TYPES.includes(item.type) || item.type === CARRY_TYPE;
     }
 
     // 그룹웨어 기준 차감 시간 (연차 8h / 반차 4h, 결재 비대상(N)은 차감 없음)
     function getGwHours(item) {
-        if (!isEApproved(item)) return 0;
+        if (!isEApproved(item) || item.type === CARRY_TYPE) return 0;
         if (FULL_DAY_TYPES.includes(item.type)) return GW_HOURS_PER_DAY;
         if (HALF_TYPES.includes(item.type)) return GW_HOURS_PER_DAY / 2;
         return Number(item.hours) || 0;
@@ -524,6 +523,7 @@
 
     // 단축근무 기준 차감 시간 (연차 6h / 반차 3h, 그 외는 입력한 시간 그대로)
     function getSwHours(item) {
+        if (item.type === CARRY_TYPE) return 0; // 이월은 일수로만 센다
         if (FULL_DAY_TYPES.includes(item.type)) return SW_HOURS_PER_DAY;
         if (HALF_TYPES.includes(item.type)) return SW_HOURS_PER_DAY / 2;
         return Number(item.hours) || 0;
@@ -549,7 +549,7 @@
         let halfCount = 0;
         items.forEach(item => {
             if (!isEApproved(item)) return;
-            if (FULL_DAY_TYPES.includes(item.type)) annualCount++; // 이월도 결재 8h 중 6h만 쓰므로 2시간 적립
+            if (FULL_DAY_TYPES.includes(item.type)) annualCount++; // '이월'은 적립하지 않음
             else if (HALF_TYPES.includes(item.type)) halfCount++;
         });
         const halfPairs = Math.floor(halfCount / ORAL_HALVES_PER_PAIR);
@@ -581,12 +581,10 @@
         let usedSw = 0;         // 단축근무 기준 사용 시간 (Y + N 전체, 이월 제외)
         let oralUsedHours = 0;  // 구두보고(N)로 실제 쓴 시간
         let oralUsedCount = 0;
-        let carryUsedGw = 0;    // '이월'로 쓴 그룹웨어 기준 시간
-        let carryUsedCount = 0;
+        let carryUsedCount = 0; // '이월'로 쓴 일수 (1건 = 1일)
         items.forEach(item => {
             const swHours = getSwHours(item);
             if (item.type === CARRY_TYPE) {
-                carryUsedGw += getGwHours(item);
                 carryUsedCount++;
                 return;
             }
@@ -605,10 +603,9 @@
         const gwRemainHours = gwTotalHours - usedGw;
         // 단축근무 잔여 = 연차분(부여 시간에서 Y건 차감) + 구두보고분(그 해 적립에서 N건 차감)
         const swLeaveRemainHours = swTotalHours - (usedSw - oralUsedHours);
-        const carryUsedDays = carryUsedGw / GW_HOURS_PER_DAY;
-        const carryRemainDays = carry.days - carryUsedDays;
+        const carryRemainDays = carry.days - carryUsedCount;
         return {
-            carryUsedDays, carryUsedCount, carryRemainDays,
+            carryUsedCount, carryRemainDays,
             usedGw, usedSw, oralUsedHours, oralUsedCount, oralEarned,
             totalDays, gwTotalHours, swTotalHours,
             gwRemainHours, swLeaveRemainHours, oralRemainHours,
@@ -618,19 +615,24 @@
 
     // year로 넘어오는 이월분 계산.
     // PM 결정으로 2026년 미사용분만 2027년으로 한 번 이월한다.
-    // 2026년에 남은 연차(그룹웨어 기준 잔여 일수)만 넘기고,
+    // 2026년에 남은 연차(그룹웨어 기준 잔여 일수)에, 남은 구두보고 시간 중
+    // 6시간(1개)을 채운 만큼을 1일씩 더해 넘긴다. 6시간이 안 되는 나머지는 메모로만 표시한다.
     // 2027년에 다 못 쓴 이월분은 2028년으로 다시 넘어가지 않는다.
     // 초과 사용(마이너스)은 이월하지 않는다.
-    // 남은 구두보고 시간은 이월하지 않고 참고용 메모(oralMemoHours)로만 표시한다.
     const CARRY_FROM_YEARS = [2026];
-    const NO_CARRY = { days: 0, oralMemoHours: 0 };
+    const NO_CARRY = { days: 0, leaveDays: 0, oralDays: 0, oralMemoHours: 0 };
     function getCarryInto(year) {
         const fromYear = year - 1;
         if (!CARRY_FROM_YEARS.includes(fromYear)) return NO_CARRY;
         const s = computeSummary(getYearItems(fromYear), NO_CARRY);
+        const leaveDays = Math.max(0, s.gwRemainHours / GW_HOURS_PER_DAY);
+        const oralHours = Math.max(0, s.oralRemainHours);
+        const oralDays = Math.floor(oralHours / ORAL_UNIT_HOURS);
         return {
-            days: Math.max(0, s.gwRemainHours / GW_HOURS_PER_DAY),
-            oralMemoHours: Math.max(0, s.oralRemainHours)
+            days: leaveDays + oralDays,
+            leaveDays,
+            oralDays,
+            oralMemoHours: oralHours - oralDays * ORAL_UNIT_HOURS
         };
     }
 
@@ -663,16 +665,18 @@
             const gwHours = getGwHours(item);
             const swHours = getSwHours(item);
 
-            const gwCellSub = gwHours > 0
-                ? `결재 ${fmtNum(gwHours)}시간`
+            const isCarry = item.type === CARRY_TYPE;
+            const gwCellSub = isCarry ? '이월 연차 차감'
+                : gwHours > 0 ? `결재 ${fmtNum(gwHours)}시간`
                 : '결재 비대상';
+            const usedCell = isCarry ? '1일' : `${fmtNum(swHours)}시간`;
 
             const tr = document.createElement('tr');
             tr.innerHTML = `
                 <td>${index + 1}</td>
                 <td style="white-space: nowrap;">${fmtDateWithDay(item.date)}</td>
                 <td>${item.type}</td>
-                <td>${fmtNum(swHours)}시간<span class="cell-sub">${gwCellSub}</span></td>
+                <td>${usedCell}<span class="cell-sub">${gwCellSub}</span></td>
                 <td>${item.approval}</td>
                 <td style="text-align: left;">${escapeHTML(item.remarks)}</td>
                 <td>
@@ -693,12 +697,10 @@
         carryRemainEl.classList.toggle('over', s.carryRemainDays < 0);
         carryDaysEl.textContent = fmtNum(carry.days);
         carryFromYearEl.textContent = selectedYear - 1;
-        carryUsedDaysEl.textContent = fmtNum(s.carryUsedDays);
+        carryBreakdownEl.textContent = `연차 ${fmtNum(carry.leaveDays)}일 + 구두보고 ${carry.oralDays}일`;
         carryUsedCountEl.textContent = s.carryUsedCount;
-        carryGwHoursEl.textContent = fmtNum(s.carryRemainDays * GW_HOURS_PER_DAY);
-        carrySwHoursEl.textContent = fmtNum(s.carryRemainDays * SW_HOURS_PER_DAY);
         carryOralMemoEl.textContent = carry.oralMemoHours > 0
-            ? `메모: ${selectedYear - 1}년 남은 구두보고 ${fmtNum(carry.oralMemoHours)}시간 (이월 안 함)`
+            ? `메모: ${selectedYear - 1}년 남은 구두보고 ${fmtNum(carry.oralMemoHours)}시간 (6시간 미만, 이월 안 함)`
             : '';
 
         usedGwEl.textContent = fmtNum(s.usedGw);
@@ -734,7 +736,8 @@
         sorted.forEach((item, index) => {
             const gwHours = getGwHours(item);
             const swHours = getSwHours(item);
-            excelData.push([index + 1, fmtDateWithDay(item.date), item.type, swHours, gwHours, item.approval, item.remarks || '']);
+            const isCarry = item.type === CARRY_TYPE;
+            excelData.push([index + 1, fmtDateWithDay(item.date), item.type, isCarry ? '1일' : swHours, isCarry ? '1일' : gwHours, item.approval, item.remarks || '']);
         });
 
         // 3. 합계 및 잔여 요약 행 추가
@@ -745,9 +748,9 @@
         ]);
         excelData.push([
             '', `잔여 이월 연차(${selectedYear - 1}년분)`, `${fmtNum(s.carryRemainDays)}일`,
-            s.carryRemainDays * SW_HOURS_PER_DAY, s.carryRemainDays * GW_HOURS_PER_DAY,
-            `이월 ${fmtNum(carry.days)}일 - 사용 ${fmtNum(s.carryUsedDays)}일 ('이월' 휴가만 차감)`,
-            carry.oralMemoHours > 0 ? `메모: ${selectedYear - 1}년 남은 구두보고 ${fmtNum(carry.oralMemoHours)}시간 (이월 안 함)` : ''
+            '', '',
+            `이월 ${fmtNum(carry.days)}일 (연차 ${fmtNum(carry.leaveDays)}일 + 구두보고 ${carry.oralDays}일) - 사용 ${s.carryUsedCount}일 ('이월' 1건 = 1일)`,
+            carry.oralMemoHours > 0 ? `메모: ${selectedYear - 1}년 남은 구두보고 ${fmtNum(carry.oralMemoHours)}시간 (6시간 미만, 이월 안 함)` : ''
         ]);
         excelData.push(['', '사용 합계', '', s.usedSw, s.usedGw, '', '']);
         excelData.push([
