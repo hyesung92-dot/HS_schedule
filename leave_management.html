@@ -290,6 +290,11 @@
     // 시간(8h/6h) 환산 없이 1건 = 1일로 이월 연차에서만 차감하고,
     // 올해 연차·그룹웨어·단축근무·구두보고 계산에는 넣지 않는다.
     const CARRY_TYPE = '이월';
+    // 이월 연차는 전자결재 비대상(N)이다. 예전에 Y로 저장된 '이월' 건도 N으로 보여준다.
+    const CARRY_APPROVAL = '비대상 (N - 이월)';
+    function getApprovalText(item) {
+        return item.type === CARRY_TYPE ? CARRY_APPROVAL : (item.approval || '');
+    }
     const FULL_DAY_TYPES = ['연차'];
 
     let leaveData = [];
@@ -351,10 +356,15 @@
     // 휴가 구분 변경 시 자동 매핑 로직
     leaveType.addEventListener('change', function() {
         const type = this.value;
-        if (type === '연차' || type === CARRY_TYPE) {
+        if (type === '연차') {
             leaveHours.value = 6;
             leaveHours.readOnly = true;
             approvalType.value = '대상 (Y)';
+            approvalType.readOnly = true;
+        } else if (type === CARRY_TYPE) {
+            leaveHours.value = 6;
+            leaveHours.readOnly = true;
+            approvalType.value = CARRY_APPROVAL;
             approvalType.readOnly = true;
         } else if (type === '오전 반차' || type === '오후 반차') {
             leaveHours.value = 3;
@@ -428,7 +438,7 @@
         leaveDate.value = leave.date;
         leaveType.value = leave.type;
         leaveHours.value = leave.hours;
-        approvalType.value = leave.approval;
+        approvalType.value = getApprovalText(leave);
         leaveRemarks.value = leave.remarks;
 
         // '그외' 항목일 경우 사용시간 입력 가능하도록 풀기
@@ -506,11 +516,12 @@
     // 전자결재 대상(Y) 여부 판정
     // '비대상'에도 '대상'이 포함되므로 문자열 포함 검사 대신 (Y)/(N 패턴으로 판단한다.
     function isEApproved(item) {
+        if (item.type === CARRY_TYPE) return false; // 이월은 전자결재 비대상(N)
         const approval = String(item.approval || '');
         if (/\(\s*Y/.test(approval)) return true;
         if (/\(\s*N/.test(approval)) return false;
         // 결재여부가 비어있는 예전 데이터는 휴가구분으로 판단
-        return FULL_DAY_TYPES.includes(item.type) || HALF_TYPES.includes(item.type) || item.type === CARRY_TYPE;
+        return FULL_DAY_TYPES.includes(item.type) || HALF_TYPES.includes(item.type);
     }
 
     // 그룹웨어 기준 차감 시간 (연차 8h / 반차 4h, 결재 비대상(N)은 차감 없음)
@@ -677,7 +688,7 @@
                 <td style="white-space: nowrap;">${fmtDateWithDay(item.date)}</td>
                 <td>${item.type}</td>
                 <td>${usedCell}<span class="cell-sub">${gwCellSub}</span></td>
-                <td>${item.approval}</td>
+                <td>${getApprovalText(item)}</td>
                 <td style="text-align: left;">${escapeHTML(item.remarks)}</td>
                 <td>
                     <button class="btn-edit" onclick="editLeave('${item._id}')">수정</button>
@@ -737,7 +748,7 @@
             const gwHours = getGwHours(item);
             const swHours = getSwHours(item);
             const isCarry = item.type === CARRY_TYPE;
-            excelData.push([index + 1, fmtDateWithDay(item.date), item.type, isCarry ? '1일' : swHours, isCarry ? '1일' : gwHours, item.approval, item.remarks || '']);
+            excelData.push([index + 1, fmtDateWithDay(item.date), item.type, isCarry ? '1일' : swHours, isCarry ? '1일' : gwHours, getApprovalText(item), item.remarks || '']);
         });
 
         // 3. 합계 및 잔여 요약 행 추가
